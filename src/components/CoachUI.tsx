@@ -1,13 +1,14 @@
-import { useMemo, type ReactNode } from "react";
-import { moveStep, resetCoach, skipStep, startCoach, stepPartSeconds } from "../coach/coach";
+import { useMemo, useState, type ReactNode } from "react";
+import { movePractice, moveStep, resetCoach, skipStep, startCoach, startPractice, stepPartSeconds, togglePracticeSong } from "../coach/coach";
 import { goalSpeed, PASS, pathSteps, readPath, type PathStep, type Stage } from "../coach/path";
+import { practiceSteps, readPractice } from "../coach/practice";
 import type { DictKey } from "../i18n";
 import { useT } from "../i18n";
 import { engine } from "../engine/engine";
 import { builtinTitle } from "../midi/builtin";
 import { closeResults } from "../state/actions";
 import { setPanel, useApp, type CoachOutcome } from "../state/store";
-import { IconCheck, IconLock, IconPlay, IconRoute, IconStar, IconWait } from "../ui/icons";
+import { IconCheck, IconLock, IconPlay, IconRoute, IconStar, IconTrash, IconWait } from "../ui/icons";
 import { Button, Dialog, cx } from "../ui/primitives";
 import { SignInNudge } from "./SignInNudge";
 
@@ -29,6 +30,7 @@ export function useStageText() {
   const t = useT();
   const piano = useApp((s) => s.settings.instrument === "piano");
   const lang = useApp((s) => s.settings.language);
+  const mine = useApp((s) => s.userSongs);
   return {
     part: (sec: number | null) => (sec === null ? t("partWhole") : t("partFirst", { s: sec })),
     stage: (s: Stage) =>
@@ -41,8 +43,23 @@ export function useStageText() {
           ? s === "right" ? "coachTipRight" : s === "left" ? "coachTipLeft" : "coachTipBoth"
           : s === "right" ? "coachTipStrike" : s === "left" ? "coachTipFrets" : "coachTipFull"
       ),
-    title: (id: string) => builtinTitle(id, lang),
+    title: (id: string) => mine.find((s) => s.id === id)?.title || builtinTitle(id, lang),
   };
+}
+
+/** The step on screen: a built-in lesson, or one of the player's own songs. */
+function useCoachView() {
+  const coach = useApp((s) => s.coach);
+  const instrument = useApp((s) => s.settings.instrument);
+  const skill = useApp((s) => s.settings.skill);
+  const practice = useApp((s) => s.progress.practice);
+  const builtin = usePath();
+  return useMemo(() => {
+    if (!coach?.song) return { ...builtin, own: false };
+    const steps = practiceSteps(instrument, skill, coach.song);
+    const state = readPractice(practice, instrument, skill, coach.song);
+    return { steps, state, step: steps[coach.step], skill, own: true };
+  }, [coach, instrument, skill, practice, builtin]);
 }
 
 function Pill({ children, tone = "plain" }: { children: ReactNode; tone?: "plain" | "amber" | "brand" }) {
@@ -64,17 +81,17 @@ export function CoachCard() {
   const coach = useApp((s) => s.coach);
   const speed = useApp((s) => s.session.speed);
   const wait = useApp((s) => s.session.waitMode);
-  const { steps, skill, state } = usePath();
+  const { steps, skill, state, own } = useCoachView();
   const text = useStageText();
   const step = coach ? steps[coach.step] : undefined;
-  if (!step) return null;
+  if (!coach || !step) return null;
   const partSec = stepPartSeconds(step.song, state.part);
   return (
     <div className="absolute inset-0 flex items-center justify-center p-4 short:p-1.5">
       <div className="glass scroll-thin max-h-full w-full max-w-sm overflow-y-auto rounded-3xl px-5 py-4 text-center shadow-2xl animate-pop short:flex short:max-w-xl short:items-center short:gap-4 short:rounded-2xl short:px-4 short:py-1.5 short:text-left">
         <div className="min-w-0 flex-1">
           <div className="text-[11px] font-bold tracking-[0.14em] text-brand-200 uppercase short:text-[10px] short:leading-tight">
-            {t("coachLesson", { n: step.lesson + 1 })} · {t("stepOf", { n: coach!.step + 1, total: steps.length })}
+            {own ? `${t("pathMine")} · ${text.stage(step.stage)}` : `${t("coachLesson", { n: step.lesson + 1 })} · ${t("stepOf", { n: coach!.step + 1, total: steps.length })}`}
           </div>
           <div className="mt-1 truncate text-lg font-extrabold short:mt-0 short:text-base short:leading-snug">{text.title(step.song)}</div>
           <div className="mt-2 flex flex-wrap justify-center gap-1.5 short:mt-1 short:justify-start">
@@ -115,7 +132,7 @@ export function CoachChip() {
   const t = useT();
   const coach = useApp((s) => s.coach);
   const speed = useApp((s) => s.session.speed);
-  const { steps, state } = usePath();
+  const { steps, state, own } = useCoachView();
   const text = useStageText();
   const step = coach ? steps[coach.step] : undefined;
   if (!step) return null;
@@ -123,7 +140,7 @@ export function CoachChip() {
   return (
     <div className="pointer-events-none absolute top-3 left-[calc(var(--edge-left)+0.75rem)] flex items-center gap-1.5 rounded-full border border-brand-300/25 bg-ink-900/70 px-3 py-1 text-xs font-bold text-brand-100 backdrop-blur">
       <IconRoute size={13} />
-      {t("coachLesson", { n: step.lesson + 1 })} · {text.stage(step.stage)} · {pct(speed)}
+      {own ? text.title(step.song) : t("coachLesson", { n: step.lesson + 1 })} · {text.stage(step.stage)} · {pct(speed)}
       {partSec !== null && ` · ${text.part(partSec)}`}
     </div>
   );
@@ -155,8 +172,13 @@ export function CoachResult({ outcome }: { outcome: CoachOutcome }) {
   const canEasy = v !== "passed" && v !== "finished" && outcome.stepIndex < outcome.total - 1;
   const go = (by: number) => {
     closeResults();
-    moveStep(by);
-    void startCoach();
+    if (outcome.own) {
+      movePractice(outcome.own, by);
+      void startPractice(outcome.own);
+    } else {
+      moveStep(by);
+      void startCoach();
+    }
   };
   return (
     <div className={cx("mb-4 rounded-2xl bg-gradient-to-br px-4 py-3 text-left ring-1 animate-pop", VERDICT_TONE[v])}>
@@ -230,7 +252,8 @@ export function CoachResultActions({ outcome }: { outcome: CoachOutcome }) {
           autoFocus
           onClick={() => {
             closeResults();
-            void startCoach({ play: true });
+            if (outcome.own) void startPractice(outcome.own, { play: true });
+            else void startCoach({ play: true });
           }}
         >
           <IconPlay size={16} />
@@ -276,6 +299,96 @@ export function PathCard({ onStart }: { onStart: () => void }) {
         <IconPlay size={18} className="translate-x-px" />
       </button>
     </div>
+  );
+}
+
+/** Songs the player imported, learnt with the same hands, speed and growing parts as the path. */
+function OwnSongs() {
+  const t = useT();
+  const [picking, setPicking] = useState(false);
+  const instrument = useApp((s) => s.settings.instrument);
+  const skill = useApp((s) => s.settings.skill);
+  const practice = useApp((s) => s.progress.practice);
+  const library = useApp((s) => s.userSongs);
+  const text = useStageText();
+  const book = practice[instrument];
+  const ids = book?.ids ?? [];
+  const mine = ids.map((id) => library.find((s) => s.id === id)).filter((s) => !!s);
+  const available = library.filter((s) => !ids.includes(s.id));
+
+  return (
+    <section className="mt-4 rounded-2xl bg-white/[0.04] p-3">
+      <div className="text-sm font-extrabold">{t("pathMine")}</div>
+      <p className="mt-1 text-xs leading-relaxed text-mist-300">{t("pathMineHint")}</p>
+      {library.length === 0 ? (
+        <>
+          <p className="mt-2 text-xs text-mist-400">{t("pathMineEmpty")}</p>
+          <Button size="sm" variant="ghost" className="mt-2" onClick={() => setPanel("library")}>
+            {t("importMidi")}
+          </Button>
+        </>
+      ) : (
+        <>
+          <ul className="mt-2 space-y-1.5">
+            {mine.map((song) => {
+              const state = readPractice(practice, instrument, skill, song.id);
+              const steps = practiceSteps(instrument, skill, song.id);
+              const step = steps[state.step];
+              if (!step) return null;
+              return (
+                <li key={song.id} className="rounded-xl bg-white/[0.04] px-3 py-2">
+                  <div className="truncate text-sm font-semibold">{song.title}</div>
+                  <div className="mt-0.5 text-xs text-mist-400">
+                    {text.stage(step.stage)} · {text.part(stepPartSeconds(song.id, state.part))} · {pct(state.speed)}
+                    {state.wait ? ` · ${t("waitMode")}` : ""}
+                  </div>
+                  <div className="mt-2 flex items-center justify-end gap-2">
+                    <Button size="sm" variant="ghost" aria-label={t("pathMineRemove")} onClick={() => togglePracticeSong(song.id, false)}>
+                      <IconTrash size={14} />
+                    </Button>
+                    {state.step < steps.length - 1 && (
+                      <Button size="sm" variant="ghost" onClick={() => movePractice(song.id, 1)}>
+                        {t("pathSkip")}
+                      </Button>
+                    )}
+                    <Button size="sm" variant="primary" onClick={() => void startPractice(song.id)}>
+                      <IconPlay size={14} />
+                      {t("coachStart")}
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {picking ? (
+            <ul className="mt-2 space-y-1">
+              {available.length === 0 ? (
+                <li className="px-1 text-xs text-mist-400">{t("pathMineAll")}</li>
+              ) : (
+                available.map((s) => (
+                  <li key={s.id}>
+                    <button
+                      type="button"
+                      className="w-full truncate rounded-xl px-3 py-2 text-left text-sm hover:bg-white/10"
+                      onClick={() => {
+                        togglePracticeSong(s.id, true);
+                        setPicking(false);
+                      }}
+                    >
+                      {s.title}
+                    </button>
+                  </li>
+                ))
+              )}
+            </ul>
+          ) : (
+            <Button size="sm" variant="ghost" className="mt-2" onClick={() => setPicking(true)}>
+              {t("pathMineAdd")}
+            </Button>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -340,6 +453,7 @@ export function PathDialog() {
         </button>
       </div>
       {state.step > 0 && <SignInNudge />}
+      <OwnSongs />
       <ol className="mt-4 space-y-1.5">
         {lessons.map((l) => {
           const done = l.steps.every((s) => s.index < state.step);

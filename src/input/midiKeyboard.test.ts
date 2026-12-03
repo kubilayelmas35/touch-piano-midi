@@ -42,6 +42,8 @@ describe("MIDI keyboard span", () => {
     expect(onSong).toEqual([60, 84]);
     expect(playedSpan(fixed({ fit: true, octave: 1 }), [72, 84])).toEqual([72, 96]);
     expect(playedSpan(fixed({ fit: true, low: 36 }), [72, 84])![0] % 12).toBe(0);
+    // Jingle Bells reaches from F2 to G4. The higher tie keeps D4 and E4 off the left hand's D3 and E3.
+    expect(playedSpan(fixed({ fit: true }), [41, 67])).toEqual([48, 72]);
   });
 
   it("maps the leftmost key onto the left of the screen, then folds strays back", () => {

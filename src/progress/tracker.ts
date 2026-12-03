@@ -20,6 +20,8 @@ import {
 } from "./progress";
 import { saveProgress as save } from "./storage";
 import { PATH_LAYOUT, type PathState } from "../coach/path";
+import type { PracticeBook } from "../coach/practice";
+import type { InstrumentKind } from "../engine/types";
 
 const categories = new Map(BUILTIN_SONGS.map((s) => [s.id, s.category]));
 
@@ -63,6 +65,12 @@ function commit(next: Progress, run: RunRecord | null, announce: boolean): strin
 export function savePathState(key: string, state: PathState): void {
   const p = useApp.getState().progress;
   commit({ ...p, path: { ...p.path, [key]: { ...state, at: Date.now(), v: PATH_LAYOUT } } }, null, false);
+}
+
+/** Stores the player's own songs on the path for one instrument. */
+export function savePracticeBook(instrument: InstrumentKind, book: PracticeBook): void {
+  const p = useApp.getState().progress;
+  commit({ ...p, practice: { ...p.practice, [instrument]: book } }, null, false);
 }
 
 /** Finished (or abandoned) run: counts notes, completion, stars; returns newly unlocked achievement ids. */

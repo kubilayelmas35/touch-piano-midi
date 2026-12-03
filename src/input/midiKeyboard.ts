@@ -88,8 +88,11 @@ export function fitLow(count: number, anchor: number, songLo: number, songHi: nu
     const overlap = Math.min(hi, songHi) - Math.max(lo, songLo);
     const cover = overlap < 0 ? 0 : overlap + 1;
     const mid = (songLo + songHi) / 2;
-    const score = cover * 100 + (mid >= lo && mid <= hi ? 10 : 0) - Math.abs((lo + hi) / 2 - mid);
-    if (score > bestScore) {
+    const fits = cover >= songHi - songLo + 1;
+    const score = (fits ? 100000 : 0) + cover * 100 + (mid >= lo && mid <= hi ? 10 : 0) - Math.abs((lo + hi) / 2 - mid);
+    // A song that fits stays on the lower window. One that spills past the keys keeps the higher tie,
+    // so the melody stays put and only the bass folds up.
+    if (fits ? score > bestScore : score >= bestScore) {
       bestScore = score;
       best = lo;
     }

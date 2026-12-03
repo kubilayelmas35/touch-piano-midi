@@ -4,7 +4,8 @@ import { BUILTIN_SONGS } from "../midi/builtin";
 import type { Song } from "../midi/song";
 import { handTracks, NO_LOOP, openFreePlay, openSong, setHand, updateSession, updateSettings } from "../state/actions";
 import { setPanel, useApp, type CoachOutcome } from "../state/store";
-import { savePathState } from "../progress/tracker";
+import { savePathState, savePracticeBook } from "../progress/tracker";
+import { emptyBook, practiceSteps, readPractice, shiftedPractice, withSong, withoutSong } from "./practice";
 import {
   freshState,
   judgeRun,
@@ -34,7 +35,8 @@ function save(instrument: InstrumentKind, skill: Skill, state: PathState): void 
 
 /** Length of a path song at full speed (seconds). */
 export function songSeconds(id: string): number {
-  return BUILTIN_SONGS.find((s) => s.id === id)?.seconds ?? useApp.getState().song?.duration ?? 0;
+  const { userSongs, song } = useApp.getState();
+  return BUILTIN_SONGS.find((s) => s.id === id)?.seconds ?? userSongs.find((s) => s.id === id)?.duration ?? song?.duration ?? 0;
 }
 
 /** Seconds of the song the step's current part plays; null = the whole song. */
@@ -83,16 +85,59 @@ export async function startCoach(opts: { play?: boolean } = {}): Promise<boolean
   return true;
 }
 
+function ownContext(songId: string) {
+  const { settings, progress } = useApp.getState();
+  const { instrument, skill } = settings;
+  const steps = practiceSteps(instrument, skill, songId);
+  const state = readPractice(progress.practice, instrument, skill, songId);
+  return { instrument, skill, steps, state, step: steps[state.step] as PathStep };
+}
+
+function saveOwn(instrument: InstrumentKind, songId: string, state: PathState): void {
+  const book = useApp.getState().progress.practice[instrument] ?? emptyBook();
+  savePracticeBook(instrument, withSong(book, songId, state));
+}
+
+/** Opens one of the player's own songs with the same hand, speed, wait mode and growing part as the path. */
+export async function startPractice(songId: string, opts: { play?: boolean } = {}): Promise<boolean> {
+  const { state, step } = ownContext(songId);
+  if (!step) return false;
+  useApp.setState({ coach: { step: state.step, song: songId }, results: null });
+  const ok = await openSong(songId, { coach: true });
+  const song = useApp.getState().song;
+  if (!ok || !song) {
+    useApp.setState({ coach: null });
+    return false;
+  }
+  applyStage(step.stage);
+  const segmentEnd = segmentEndFor(song, stepPartSeconds(step.song, state.part));
+  updateSession({ speed: state.speed, waitMode: state.wait, autoPlay: false, loop: { ...NO_LOOP }, segmentEnd });
+  setPanel(null);
+  if (opts.play) void engine.play();
+  return true;
+}
+
+/** Adds a library song to this instrument's path, or removes it. */
+export function togglePracticeSong(songId: string, on: boolean): void {
+  const { settings, progress, coach } = useApp.getState();
+  const book = progress.practice[settings.instrument] ?? emptyBook();
+  const next = on ? withSong(book, songId, freshState(settings.skill)) : withoutSong(book, songId);
+  savePracticeBook(settings.instrument, next);
+  if (!on && coach?.song === songId) useApp.setState({ coach: null });
+}
+
 /** Scores a finished path run, stores the next attempt and returns what to tell the player. */
 export function coachAfterRun(run: { accuracy: number; stars: number; speed: number; wait: boolean }): CoachOutcome | undefined {
   const coach = useApp.getState().coach;
   if (!coach) return undefined;
-  const { instrument, skill, steps, state } = coachContext();
+  const own = coach.song;
+  const { instrument, skill, steps, state } = own ? ownContext(own) : coachContext();
   const played = steps[coach.step];
   if (!played) return undefined;
   const parts = partCount(songSeconds(played.song));
   const { verdict, next } = judgeRun({ ...state, step: coach.step }, run, { skill, steps, parts });
-  save(instrument, skill, next);
+  if (own) saveOwn(instrument, own, next);
+  else save(instrument, skill, next);
   const upcoming = steps[next.step];
   return {
     verdict,
@@ -103,6 +148,7 @@ export function coachAfterRun(run: { accuracy: number; stars: number; speed: num
     total: steps.length,
     stepIndex: next.step,
     partSec: stepPartSeconds(upcoming.song, next.part),
+    own,
   };
 }
 
@@ -112,6 +158,15 @@ export function moveStep(by: number): void {
   const target = state.step + by;
   if (target < 0 || target >= steps.length) return;
   save(instrument, skill, jumpTo(state, target, { skill, steps }));
+  useApp.setState({ coach: null });
+}
+
+/** Moves one hand-step inside one of the player's own songs. */
+export function movePractice(songId: string, by: number): void {
+  const { instrument, skill, steps, state } = ownContext(songId);
+  const next = shiftedPractice(state, by, { skill, steps });
+  if (!next) return;
+  saveOwn(instrument, songId, next);
   useApp.setState({ coach: null });
 }
 

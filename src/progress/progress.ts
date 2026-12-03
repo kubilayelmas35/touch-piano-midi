@@ -1,5 +1,6 @@
 /** Practice history: time per day, finished songs and unlocked achievements. Pure data helpers. */
 import { mergePaths, sanitizePaths, type PathStore } from "../coach/path";
+import { mergePractice, sanitizePractice, type PracticeStore } from "../coach/practice";
 
 export interface SongProgress {
   /** Best stars over all finished (non-practice) runs. */
@@ -42,6 +43,8 @@ export interface Progress {
   recent: RecentRun[];
   /** Learning path per instrument and skill. */
   path: PathStore;
+  /** Songs the player added to the learning path, kept per instrument. */
+  practice: PracticeStore;
   /** Achievement id → when it was unlocked (ms). */
   unlocked: Record<string, number>;
   /** Missed days a streak freeze covered ("YYYY-MM-DD"). */
@@ -66,6 +69,7 @@ export function emptyProgress(): Progress {
     songs: {},
     recent: [],
     path: {},
+    practice: {},
     unlocked: {},
     frozen: [],
     freezeEarned: 0,
@@ -277,6 +281,7 @@ export function mergeProgress(a: Progress, b: Progress): Progress {
     songs,
     recent,
     path: mergePaths(a.path, b.path),
+    practice: mergePractice(a.practice ?? {}, b.practice ?? {}),
     unlocked,
     frozen: [...new Set([...a.frozen, ...b.frozen])].sort(),
     freezeEarned: Math.max(a.freezeEarned, b.freezeEarned),
@@ -335,6 +340,7 @@ export function sanitizeProgress(raw: unknown): Progress {
     songs,
     recent,
     path: sanitizePaths(r.path),
+    practice: sanitizePractice(r.practice),
     unlocked,
     frozen: Array.isArray(r.frozen) ? [...new Set(r.frozen.filter(isDay))].sort() : [],
     freezeEarned: Math.floor(num(r.freezeEarned)),

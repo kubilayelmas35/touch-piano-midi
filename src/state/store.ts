@@ -52,9 +52,10 @@ export interface Drill {
   target: number;
 }
 
-/** A learning-path step being played. */
+/** A learning-path step being played. `song` is set when it is one of the player's own songs. */
 export interface CoachRun {
   step: number;
+  song?: string;
 }
 
 export interface CoachOutcome {
@@ -68,6 +69,8 @@ export interface CoachOutcome {
   stepIndex: number;
   /** Seconds of the song the next attempt plays; null = the whole song. */
   partSec: number | null;
+  /** Set when the run was one of the player's own songs, not a built-in lesson. */
+  own?: string;
 }
 
 export interface Toast {

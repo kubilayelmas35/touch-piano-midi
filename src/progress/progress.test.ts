@@ -208,6 +208,18 @@ describe("learning path in the progress copy", () => {
     expect(mergeProgress(m, m)).toEqual(m);
   });
 
+  it("keeps songs the player added to the path", () => {
+    const song = (step: number, at: number) => ({ step, speed: 0.5, wait: false, tries: 1, stars: {}, part: 0, at });
+    const a = { ...emptyProgress(), practice: { piano: { ids: ["a"], songs: { a: song(1, 10) } } } };
+    const b = { ...emptyProgress(), practice: { piano: { ids: ["b", "a"], songs: { b: song(0, 5), a: song(2, 20) } } } };
+    const m = mergeProgress(a, b);
+    expect(m.practice.piano?.ids).toEqual(["a", "b"]);
+    expect(m.practice.piano?.songs.a.step).toBe(2);
+    const junk = sanitizeProgress({ practice: { piano: { ids: ["ok", 3], songs: { ok: song(1, 1) } }, drums: { ids: ["x"], songs: {} } } });
+    expect(junk.practice.piano?.ids).toEqual(["ok"]);
+    expect(Object.keys(junk.practice)).toEqual(["piano"]);
+  });
+
   it("drops unknown keys and broken states", () => {
     const p = sanitizeProgress({ path: { "piano:new": state(4, 1), "drums:new": state(1, 1), "guitar:good": { step: "x" } } });
     expect(Object.keys(p.path)).toEqual(["piano:new"]);
